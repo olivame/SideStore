@@ -1,0 +1,93 @@
+name: Build SideStore (fix -20970)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build patched SideStore.ipa
+    runs-on: xcode-27
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Apply Apple Dec-2026 (-20970 & 503) auth fix to SideSign
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("Dependencies/SideSign/Sources/DeveloperPortal/Authentication.swift")
+          src = p.read_text(encoding="utf-8")
+
+          # 1. Add "capp": "Xcode" and safe non-zero serial number into clientDictionary (cpd)
+          old_cpd = '''            "svct": customHeaders.grandSlam.service,'''
+          new_cpd = '''            "svct": customHeaders.grandSlam.service,
+            "capp": "Xcode",'''
+          assert old_cpd in src, "old_cpd not found"
+          src = src.replace(old_cpd, new_cpd, 1)
+
+          old_srl = '''            "X-Apple-I-SRL-NO": anisetteData.serialNumber,'''
+          new_srl = '''            "X-Apple-I-SRL-NO": (anisetteData.serialNumber.isEmpty || anisetteData.serialNumber == "0") ? "C02000000000" : anisetteData.serialNumber,'''
+          assert old_srl in src, "old_srl not found"
+          src = src.replace(old_srl, new_srl, 1)
+
+          # 2. Add Apple Dec-2026 required Xcode headers & ensure <Mac OS X; in sendAuthenticationRequest
+          old_hdr = '''        let headers: [String: String] = [
+            "Content-Type": "text/x-xml-plist",
+            "X-MMe-Client-Info": anisetteData.clientInfo,
+            "Accept": "*/*",
+            "User-Agent": h.grandSlam.userAgent,
+            "Connection": "close"
+        ]'''
+          new_hdr = '''        let safeClientInfo = anisetteData.clientInfo.replacingOccurrences(of: "<macOS;", with: "<Mac OS X;")
+        let safeSerial = (anisetteData.serialNumber.isEmpty || anisetteData.serialNumber == "0") ? "C02000000000" : anisetteData.serialNumber
+        let headers: [String: String] = [
+            "Content-Type": "text/x-xml-plist",
+            "X-MMe-Client-Info": safeClientInfo,
+            "Accept": "*/*",
+            "User-Agent": h.grandSlam.userAgent,
+            "X-Apple-Client-App-Name": "Xcode",
+            "X-Apple-I-Client-Bundle-Id": "com.apple.dt.Xcode",
+            "X-Xcode-Version": "27.0 (27A5218g)",
+            "X-Apple-App-Info": "com.apple.gs.xcode.auth",
+            "X-Apple-I-SRL-NO": safeSerial,
+            "Connection": "close"
+        ]'''
+          assert old_hdr in src, "old_hdr not found"
+          src = src.replace(old_hdr, new_hdr, 1)
+
+          p.write_text(src, encoding="utf-8")
+          print("Patched Authentication.swift successfully!")
+          PY
+          git -C Dependencies/SideSign diff
+
+      - name: Install build tools
+        run: brew install ldid xcbeautify
+
+      - name: Setup Env
+        run: |
+          MARKETING_VERSION=$(python3 scripts/ci/workflow.py get-marketing-version)
+          SHORT_COMMIT=$(git rev-parse --short HEAD)
+          NORMALIZED_VERSION="${MARKETING_VERSION}-fix20970+${SHORT_COMMIT}"
+          python3 scripts/ci/workflow.py set-marketing-version "$NORMALIZED_VERSION"
+          echo "MARKETING_VERSION=$NORMALIZED_VERSION" | tee -a $GITHUB_ENV
+
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@v1.7.0
+        with:
+          xcode-version: "27.2"
+
+      - name: Build SideStore IPA
+        run: |
+          python3 scripts/ci/workflow.py build
+          ls -lh SideStore.ipa
+          mv SideStore.ipa "SideStore-${{ env.MARKETING_VERSION }}.ipa"
+
+      - name: Upload SideStore IPA
+        uses: actions/upload-artifact@v7
+        with:
+          name: SideStore-fix20970
+          path: SideStore-*.ipa
