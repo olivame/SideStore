@@ -1392,8 +1392,10 @@ extension SettingsViewController
                     selected: UserDefaults.standard.menuAnisetteURL,
                     onResetAdiPb: { [weak self] in
                         guard let self = self else { return }
-                        ToastView(text: "Cleared adi.pb!", detailText: "You will need to log back into Apple ID in SideStore.")
-                            .show(in: self)
+                        ToastView(
+                            text: NSLocalizedString("Cleared adi.pb!", comment: ""),
+                            detailText: NSLocalizedString("Anisette data will be regenerated for the new server. Your Apple ID credentials are kept; sign out and sign in again if refreshing apps fails.", comment: "")
+                        ).show(in: self)
                     }
                 )
                 

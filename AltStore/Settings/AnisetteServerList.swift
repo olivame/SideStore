@@ -329,9 +329,7 @@ struct AnisetteServersView: View {
                 } else {
                     ForEach(Array(viewModel.visibleItems.enumerated()), id: \.element.id) { index, item in
                         SwiftUI.Button {
-                            selectedServerURL = item.address
-                            UserDefaults.standard.menuAnisetteURL = item.address
-                            UserDefaults.standard.synchronize()
+                            self.selectServer(item)
                         } label: {
                             HStack(spacing: 12) {
                                 Text("#\(index + 1)")
@@ -750,6 +748,35 @@ struct AnisetteServersView: View {
             }
             await viewModel.fetchServers()
         }
+    }
+
+    private func selectServer(_ item: AnisetteServerItem)
+    {
+        let previousServerURL = UserDefaults.standard.menuAnisetteURL
+        if item.address != previousServerURL
+        {
+            // adi.pb is provisioned for a specific Anisette server, so drop it before using another one.
+            let hadStoredAdiPb = !(AnisetteConfigManager.shared.anisetteAdiBlob?.isEmpty ?? true)
+            if hadStoredAdiPb
+            {
+                AnisetteConfigManager.shared.anisetteAdiBlob = nil
+            }
+
+            // In-memory Anisette data may still have been generated with the previous server.
+            AnisetteDataManager.shared.clearCache()
+
+            UserDefaults.standard.menuAnisetteURL = item.address
+            UserDefaults.standard.synchronize()
+
+            debugLog("AnisetteServersView: Switched Anisette server from \(previousServerURL) to \(item.address) (clearedAdiPb: \(hadStoredAdiPb))")
+
+            if hadStoredAdiPb
+            {
+                onResetAdiPb?()
+            }
+        }
+
+        selectedServerURL = item.address
     }
 }
 
